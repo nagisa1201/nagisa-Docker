@@ -1,0 +1,59 @@
+name: Jetson · ARM64 驱动镜像
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Jetson-Docker/arm/driver-docker/**'
+      - '.github/workflows/docker_auto_build_push_jetson_driver.yml'
+  pull_request:
+    paths:
+      - 'Jetson-Docker/arm/driver-docker/**'
+      - '.github/workflows/docker_auto_build_push_jetson_driver.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  drivers:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: Jetson-Docker/arm/driver-docker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: 检查 ARM64 runner
+        run: test "$(uname -m)" = aarch64
+      # main 登录后也可拉取私有基础镜像；PR 不使用仓库凭证。
+      - name: 登录 Docker Hub
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+      - name: 拉取已发布基础镜像，构建并加载驱动镜像
+        id: build
+        run: bash build.bash
+      - name: 检查 ARM64、nagisa、fish 和 D435i 驱动依赖
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = arm64
+          test "$(docker image inspect --format '{{.Config.User}}' "$IMAGE")" = nagisa
+          test "$(docker image inspect --format '{{json .Config.Cmd}}' "$IMAGE")" = '["/usr/bin/fish"]'
+          docker run --rm "$IMAGE" driver-smoke-test
+      - name: 推送驱动镜像
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: docker push "$IMAGE"
