@@ -1,5 +1,9 @@
-# 复制到 .github/workflows/my-app.yml 后按根目录 README 修改。
-# 这是独立单镜像模板；有基础层依赖的项目参考 Jetson workflow。
+# 复制到 .github/workflows/my-app.yml。
+# 修改 name、两处 paths 和 working-directory，指向自己的镜像目录。
+# 镜像目录需有 Dockerfile 和 build.bash；仓库、标签、平台在 build.bash 中配置。
+# build.bash --github-action 构建并推送；不带参数只构建。
+# 默认 ARM64；若改为 x64，需同时修改 runner、架构检查和 build.bash 的 PLATFORMS。
+# 有基础镜像依赖时，先发布基础镜像；不同 workflow 不会自动顺序执行。
 name: My-App · 构建与推送
 
 on:
@@ -21,37 +25,32 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CONTEXT: ./My-App
-  DOCKERFILE: ./My-App/Dockerfile
-  IMAGE: nagisa1201/my-app:v0.1.0
-  # 单 x64: linux/amd64；单 ARM64: linux/arm64；双架构: linux/amd64,linux/arm64
-  PLATFORMS: linux/amd64
-
 jobs:
   image:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: My-App
     steps:
-      - uses: actions/checkout@v4
+      - name: 检出代码
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # 这个通用模板在 x64 runner 上构建，ARM64 通过 QEMU 模拟。
-      # 编译量大的 ARM64 项目应改用原生 ARM64 runner，参考 Jetson workflow。
-      - uses: docker/setup-qemu-action@v3
-        if: env.PLATFORMS != 'linux/amd64'
-      - uses: docker/setup-buildx-action@v3
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: 检查 ARM64 runner
+        run: test "$(uname -m)" = aarch64
       - name: 登录 Docker Hub
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_PASSWORD }}
-      - name: 构建，主分支发布
-        uses: docker/build-push-action@v6
-        with:
-          context: ${{ env.CONTEXT }}
-          file: ${{ env.DOCKERFILE }}
-          platforms: ${{ env.PLATFORMS }}
-          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-          tags: ${{ env.IMAGE }}
+      - name: 构建并推送
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: bash build.bash --github-action
+      - name: 仅构建，不推送
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: bash build.bash

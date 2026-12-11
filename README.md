@@ -1,116 +1,86 @@
 # nagisa-Docker
 
-这是 nagisa 的 Docker 源码仓库。一个 GitHub 仓库可以包含多个 workflow、多个镜像项目，
-并推送到多个 Docker Hub 仓库。GitHub 仓库名与 Docker Hub 仓库名没有一对一限制。
+一个 GitHub 仓库管理多个镜像目录，每个镜像有独立的 workflow 和 `build.bash`，可以推送到不同的 Docker Hub 仓库。
 
-采用**一个镜像项目对应一个 workflow**：各项目分别配置触发目录、架构和发布位置。
-有继承关系的基础镜像与应用镜像归在同一项目内，顺序构建。
+## 当前目录
 
 ```text
-nagisa-Docker/
-├── .github/
-│   ├── workflows/
-│   │   └── docker_auto_build_push.yml    # 当前只负责 Jetson，保留原文件名
-│   ├── images/
-│   │   └── jetson.env                   # Jetson 两层镜像的 Docker Hub 地址
-│   └── templates/
-│       └── single-image.yml.template    # 新项目模板，不自动运行
-├── Jetson-Docker/
-│   ├── Dockerfile.base                  # ARM64 Humble + nagisa + fish
-│   ├── Dockerfile                       # FROM 基础层 + MID360S / D435i
-│   └── README.md                        # 构建、部署、设备连接指南
-└── README.md
+.github/
+├── workflows/
+│   ├── docker_auto_build_push_jetson.yml
+│   └── docker_auto_build_push_jetson_driver.yml
+└── templates/
+    └── single-image-repo.yml.template
+Jetson-Docker/arm/
+├── ros2-humble-base/     # Dockerfile、build.bash、packages
+├── driver-docker/       # Dockerfile、build.bash、packages
+└── voxel-slam/
 ```
 
-## 当前 Jetson 项目
 
-| 内容 | 配置 |
+
+## 镜像配置与构建
+
+| 配置 | 修改位置 |
 |---|---|
-| 架构 | `linux/arm64`，使用 `ubuntu-24.04-arm` 原生 runner |
-| 基础镜像 | `nagisa1201/ros:ros2-humble-arm64-base-v0.1.0` |
-| 驱动镜像 | `nagisa1201/jetson-drivers:jp6.2.2-humble-mid360s-d435i-v0.1.0` |
-| 触发 | `main` 的相关改动、PR 的相关改动、Actions 页面手动运行 |
-| 发布 | `main` 上构建和自检成功后推送；PR 和其他分支手动运行只验证 |
+| Docker Hub 仓库 | 对应目录 `build.bash` 中的 `IMAGE_REPO` |
+| 镜像标签 | 对应目录 `build.bash` 中的 `TAG` |
+| 构建架构 | 对应目录 `build.bash` 中的 `PLATFORMS`；当前 Jetson 镜像仅 ARM64 |
+| 驱动继承的基础镜像 | `driver-docker/Dockerfile` 中的 `ARG BASE_IMAGE` |
+| 驱动编译并行数 | `driver-docker/Dockerfile` 中的 `ARG BUILD_JOBS` |
+| 登录账号与凭据 | GitHub 仓库 Actions Secrets |
 
-镜像名称与构建并行数集中在 [.github/images/jetson.env](.github/images/jetson.env)。
-`BASE_IMAGE` 与 `IMAGE` 可以使用不同仓库，也可以使用同一仓库的不同标签。
-例如把 `IMAGE` 改为 `nagisa1201/ros:jetson-drivers-v0.1.0`，驱动也会推到 ros 仓库。
-标签之间要保持唯一，避免不同项目覆盖同一个标签。
+当前基础镜像为 `nagisa1201/commonly:ros2-humble-arm-v1.0`，驱动镜像为 `nagisa1201/commonly:ros2-humble-arm-driver-v1.0`。实际发布位置以各自的 `build.bash` 为准。
 
-流程为：构建基础层 → 以它为 FROM 构建驱动层 → 无硬件自检 → 登录 → 推送两层。
-同一个 job 使用 Docker 默认 builder，第二层读取本次构建的本机基础镜像，
-PR 无需先向 Docker Hub 发布基础层。两个 push 是独立操作，并非原子发布；若后者失败，
-修复后重新运行即可。版本标签会被后续成功运行覆盖，需要保留旧版本时先改版本标签。
+在对应镜像目录执行：
 
-修改 Jetson 目录、jetson.env 或该 workflow 才会自动触发此项目；
-未来修改其他项目不会自动重编 Jetson。目录内任何文件变化都会触发，包括 COPY 使用的配置和脚本。
-不使用 `HEAD^` 仅比较最后一次提交，因此不会因为一次 push 包含多个提交而漏掉较早的改动。
-每次触发 Jetson 项目均按顺序构建两层；目前不做跨运行缓存，首次运行可能较慢。
+```bash
+# 本地构建，不推送
+bash build.bash
 
-## 第一次启用 GitHub Actions
+# 构建并推送，需要事先登录 Docker Hub
+bash build.bash --github-action
+```
 
-1. 在 Docker Hub 准备 `nagisa1201/ros` 和 `nagisa1201/jetson-drivers` 两个仓库，
-   或先修改 jetson.env 为你选择的地址。
-2. Docker Hub 创建有 **Read & Write** 权限的 access token。
-3. GitHub 仓库 → Settings → Secrets and variables → Actions → New repository secret，添加：
+两个 Jetson workflow 使用原生 `ubuntu-24.04-arm` runner，直接调用上述脚本。镜像仓库和标签不在 workflow 中重复配置，也不依赖脚本输出 `steps.build.outputs.image`。
 
-   | Secret 名称 | 内容 |
-   |---|---|
-   | `DOCKER_HUB_USERNAME` | 有目标仓库写权限的 Docker Hub 用户，如 `nagisa1201` |
-   | `DOCKER_HUB_PASSWORD` | 上一步的 access token，虽然变量名叫 PASSWORD，建议填 token |
+**先发布基础镜像，再构建驱动镜像。** 驱动通过 `FROM` 拉取已发布的基础镜像；两个 workflow 独立运行，没有自动等待或联动关系。修改基础镜像的发布地址后，需要同步修改驱动 Dockerfile 的 `BASE_IMAGE`。同时触发两个 workflow 不保证基础镜像先完成。
 
-4. 把这些文件提交到 GitHub 的 `main` 分支；相关改动会自动触发。
-   也可以在 Actions →「Jetson · Humble 基础镜像与传感器驱动」→ Run workflow，选择 `main`。
-5. 成功后查看运行摘要和 Docker Hub 标签，再按 [Jetson 指南](Jetson-Docker/README.md) 部署。
+## GitHub Actions
 
-同一账号有权限的多个 Docker Hub 仓库共用这一组 Secrets 即可。
-如果以后另一个项目要用不同账号，添加另一对 Secret，并在那个 workflow 中修改引用。
-不需要为每个 Docker Hub 仓库创建新的 GitHub 仓库。
+在 GitHub 仓库的 Settings → Secrets and variables → Actions 中设置：
 
-当前 Git 分支为 `main`，因此已经修正原来的 `master` 触发条件。
-如果以后改默认分支，要同时修改 workflow 的 `on.push.branches` 和登录、推送的 `if` 条件。
-本地 `.env` 是 Jetson 手动构建/部署配置，CI 用 jetson.env 生成自己的 `.env`；两者分开，
-CI 不继承你的 backssh 私网代理。仅本地改 `.env` 不会改变 GitHub Actions。
+| Secret | 内容 |
+|---|---|
+| `DOCKER_HUB_USERNAME` | 有目标仓库写权限的 Docker Hub 用户名 |
+| `DOCKER_HUB_PASSWORD` | Docker Hub 的访问令牌，需有推送权限 |
 
-## 以后新增一个镜像项目
+同一账号有权限的多个 Docker Hub 仓库可以共用这组 Secrets。其他项目若使用不同账号，添加另一组 Secrets 并修改对应 workflow 的引用。
 
-例如新增 `My-App/`，推到 `nagisa1201/my-app:v0.1.0`：
+| 场景 | 行为 |
+|---|---|
+| 推送到 `main`，修改对应镜像目录或 workflow 文件 | 登录、构建并推送 |
+| PR 修改对应路径 | 只构建，不登录、不推送 |
+| 手动选择 `main` 运行 | 登录、构建并推送 |
+| 手动选择其他分支运行 | 只构建 |
+| 直接推送到其他分支 | 当前 `push` 配置不会触发 |
 
-1. 在仓库根目录添加 `My-App/Dockerfile` 及它需要 COPY 的文件。
-2. 复制 [.github/templates/single-image.yml.template](.github/templates/single-image.yml.template)
-   到 `.github/workflows/my-app.yml`。workflow 文件必须直接放在 workflows 目录，不能放子目录。
-3. 修改新 workflow 的以下字段：
+修改 `.github/templates/` 不会自动更新现有 workflow，也不会触发 Jetson 镜像构建。修改默认分支名称时，要同步调整 `push.branches` 和登录、构建步骤的 `if` 条件。
 
-   | 位置 | 怎么改 |
-   |---|---|
-   | `name` | 新项目的独立名称，避免 concurrency 分组重名 |
-   | push 和 PR 两处 `paths` | 项目目录，以及新 workflow 自己的路径 |
-   | `env.CONTEXT` | Docker 构建上下文目录 |
-   | `env.DOCKERFILE` | Dockerfile 相对仓库根目录的路径 |
-   | `env.IMAGE` | 完整 Docker Hub 地址，含用户名/仓库名:标签 |
-   | `env.PLATFORMS` | `linux/amd64`、`linux/arm64` 或 `linux/amd64,linux/arm64` |
+## 新增镜像项目
 
-4. 准备 Docker Hub 目标仓库后提交。Jetson workflow 无需修改。
+1. 新建镜像目录，例如 `My-App/`，放入 `Dockerfile`、`build.bash` 和所需构建文件。
+2. 沿用现有 `build.bash` 格式，修改 `IMAGE_REPO`、`TAG` 和 `PLATFORMS`，保留“带 `--github-action` 推送、不带参数只构建”的行为。
+3. 将 [.github/templates/single-image-repo.yml.template](.github/templates/single-image-repo.yml.template) 复制到 `.github/workflows/my-app.yml`。
+4. 修改 workflow 的 `name`、push 和 PR 两处 `paths`、`defaults.run.working-directory`。workflow 必须直接放在 `.github/workflows/` 下。
+5. 确认 Docker Hub 凭据对目标仓库有写权限后，提交并推送。
 
-模板默认 x64 runner 和 x64 单架构；改为 ARM64 或双架构时自动启用 QEMU。
-大型 ARM64 源码编译建议像 Jetson 一样使用原生 ARM64 runner。
-双架构必须确保 FROM 镜像、下载的二进制和安装脚本均支持两个平台；仅修改 PLATFORMS 不会
-把 x64 二进制变成 ARM64。**当前 Jetson Dockerfile 明确只支持 ARM64，不能套用双架构配置。**
+模板默认 ARM64，与当前 Jetson 流程一致。如果新项目是 x64，同步调整：
 
-模板针对独立单镜像，PR 只执行构建检查，容器运行测试需按应用补充。
-如果未来项目也有两层依赖，复制 Jetson workflow 的顺序构建方式并修改目录和配置文件。
-如果跨项目共享文件或基础层，要把共享文件路径也纳入对应 workflow 的 paths；
-独立 workflow 之间没有隐含执行顺序，也不会自动获取彼此的本机镜像。
-项目数量很多、流程稳定后再提取 `workflow_call` 复用公共步骤即可。
+| 位置 | x64 配置 |
+|---|---|
+| workflow 的 `runs-on` | `ubuntu-24.04` |
+| runner 检查 | `test "$(uname -m)" = x86_64`，并修改步骤名称 |
+| `build.bash` 的 `PLATFORMS` | `linux/amd64` |
 
-## 验证与限制
 
-已做本地 YAML、Shell 和构建流程模拟检查；未在 GitHub runner 真正编译、推送镜像，
-也没有用本镜像实测 MID360S / D435i。Actions 运行成功不等于传感器已完成验收。
-GitHub runner 的磁盘和内存有限，若出现空间不足或 OOM，应按日志调整 runner 或镜像依赖；
-当前默认编译并行数为 2。
-
-参考：[GitHub workflow 语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)、
-[ARM64 runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、
-[Docker 默认 builder](https://docs.docker.com/build/builders/drivers/docker/)、
-[多架构构建](https://docs.docker.com/build/ci/github-actions/multi-platform/)。
