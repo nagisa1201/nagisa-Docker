@@ -5,10 +5,14 @@ trap 'printf "Driver smoke test failed at line %s (exit %s)\n" "$LINENO" "$?" >&
 [[ $(id -un) == nagisa ]]
 [[ $(getent passwd nagisa | cut -d: -f7) == /usr/bin/fish ]]
 command -v rs-enumerate-devices >/dev/null
-for package in livox_ros_driver2 realsense2_camera realsense2_camera_msgs realsense2_description rosbag2_storage_mcap; do
+for package in livox_ros_driver2 realsense2_camera realsense2_camera_msgs realsense2_description \
+        rosbag2_storage_mcap compressed_image_transport foxglove_bridge launch_xml; do
     printf 'Checking ROS package: %s\n' "$package"
     ros2 pkg prefix "$package"
 done
+printf 'Checking Foxglove Bridge executable and XML launch file\n'
+[[ -x "$(ros2 pkg prefix foxglove_bridge)/lib/foxglove_bridge/foxglove_bridge" ]]
+ros2 launch foxglove_bridge foxglove_bridge_launch.xml --show-args >/dev/null
 python3 - <<'PY'
 import ctypes
 import cv2

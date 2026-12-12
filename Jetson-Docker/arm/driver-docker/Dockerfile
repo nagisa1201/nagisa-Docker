@@ -36,6 +36,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     ros-${ROS_DISTRO}-rclcpp-action ros-${ROS_DISTRO}-rclcpp-components \
     ros-${ROS_DISTRO}-rclcpp-lifecycle ros-${ROS_DISTRO}-lifecycle-msgs \
     ros-${ROS_DISTRO}-rosidl-default-generators ros-${ROS_DISTRO}-rosidl-default-runtime \
+    ros-${ROS_DISTRO}-foxglove-bridge \
     ros-${ROS_DISTRO}-xacro ros-${ROS_DISTRO}-pcl-conversions \
     docker.io docker-compose \
     && rm -rf /var/lib/apt/lists/*
